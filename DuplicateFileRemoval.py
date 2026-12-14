@@ -40,12 +40,16 @@ def Check_Email(email):
 ########################################################################################################################
 
 def Get_Mail_Credentials():
-    SenderEmail = os.environ.get("GMAIL_SENDER_EMAIL")
-    AppPassword = os.environ.get("GMAIL_APP_PASSWORD")
+    SenderEmail = os.environ.get("GMAIL_SENDER_EMAIL", "").strip()
+    AppPassword = "".join(os.environ.get("GMAIL_APP_PASSWORD", "").split())
 
     if not SenderEmail or not AppPassword:
         raise RuntimeError(
             "Set GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD environment variables before running the script."
+        )
+    if len(AppPassword) != 16:
+        raise ValueError(
+            "GMAIL_APP_PASSWORD must be a Google-generated 16-character App Password."
         )
 
     return SenderEmail, AppPassword
@@ -238,20 +242,30 @@ def Send_mail(destination_path, ReceiverEmail, Scanning_StartTime, Scanning_Comp
 
     msg.set_content(body)
 
-    with open(destination_path, "rb") as file:
+    with open(destination_path, "r", encoding="utf-8") as file:
         file_data = file.read()
-        file_name = os.path.basename(file.name)
+        file_name = f"{os.path.splitext(os.path.basename(file.name))[0]}.txt"
 
     msg.add_attachment(
         file_data,
-        maintype="application",
-        subtype="octet-stream",
+        subtype="plain",
         filename=file_name
     )
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
-        smtp.login(SenderEmail, AppPassword)
-        smtp.send_message(msg)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+            smtp.login(SenderEmail, AppPassword)
+            smtp.send_message(msg)
+    except smtplib.SMTPAuthenticationError as Error:
+        raise RuntimeError(
+            "Gmail rejected the login. Check that GMAIL_SENDER_EMAIL matches the "
+            "Google account that generated GMAIL_APP_PASSWORD."
+        ) from Error
+    except smtplib.SMTPServerDisconnected as Error:
+        raise RuntimeError(
+            "Gmail closed the SMTP connection. Check the App Password and network "
+            "connection, then try again."
+        ) from Error
     print("Email sent successfully.")
 
 ####################################################################################
