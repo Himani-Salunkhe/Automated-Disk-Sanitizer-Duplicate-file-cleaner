@@ -1,7 +1,2 @@
-dnspython==2.9.2
 email-validator==2.4.0
-idna==3.20
-packaging==26.4
 schedule==1.2.2
-setuptools==84.2.1
-wheel==0.48.0

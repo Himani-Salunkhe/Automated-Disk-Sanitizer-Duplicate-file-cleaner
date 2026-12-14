@@ -26,35 +26,47 @@ from email_validator import validate_email, EmailNotValidError
 
 def Check_Email(email):
     try:
-        # Check syntax and deliverability (DNS lookup)
         email_info = validate_email(email, check_deliverability=True)
-        
-        # Get normalized email address
-        normalized_email = email_info.normalized
-        return f"Valid email: {normalized_email}"
-        
-    except EmailNotValidError as e:
-        # Returns a human-readable explanation of why it failed
-        return f"Invalid email: {str(e)}"
+        return email_info.normalized
+    except EmailNotValidError:
+        return None
+
+########################################################################################################################
+#
+#   Function Name : Get_Mail_Credentials
+#   Input         : None
+#   Description   : Reads the Gmail sender address and app password from environment variables
+#
+########################################################################################################################
+
+def Get_Mail_Credentials():
+    SenderEmail = os.environ.get("GMAIL_SENDER_EMAIL")
+    AppPassword = os.environ.get("GMAIL_APP_PASSWORD")
+
+    if not SenderEmail or not AppPassword:
+        raise RuntimeError(
+            "Set GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD environment variables before running the script."
+        )
+
+    return SenderEmail, AppPassword
 
 ##########################################################################################################################################################
 #
 #   Function Name : CalculateChecksum
 #   Input         : FileName
-#   Description   : Creates unique digital fingerprint(MD5 hash)of a file's contents so that duplicate files even with different names will get detected 
+#   Description   : Creates a SHA-256 fingerprint of a file's contents to detect duplicates with different names
 #   Date          : 19/07/2026
 #   Author        : Himani Ramesh Salunkhe
 #
 ##########################################################################################################################################################
 
 def CalculateChecksum(FileName):
-    fObj = open(FileName, "rb") 
-    hObj = hashlib.md5()
-    Buffer = fObj.read(1024)
-    while(len(Buffer) > 0):
-        hObj.update(Buffer)
+    hObj = hashlib.sha256()
+    with open(FileName, "rb") as fObj:
         Buffer = fObj.read(1024)
-    fObj.close()
+        while len(Buffer) > 0:
+            hObj.update(Buffer)
+            Buffer = fObj.read(1024)
     return hObj.hexdigest()
 
 ##################################################################################################################################
@@ -68,17 +80,10 @@ def CalculateChecksum(FileName):
 ###################################################################################################################################
 
 def FindDuplicate(DirectoryName):
-    Ret = False
-    Ret = os.path.exists(DirectoryName)
-
-    if Ret == False:
-        print("Path is invalid!")
-        return
-    
-    Ret = os.path.isdir(DirectoryName)
-    if Ret == False:
-            print("It is not a Directory")
-            return
+    if not os.path.exists(DirectoryName):
+        raise FileNotFoundError("The directory does not exist: " + DirectoryName)
+    if not os.path.isdir(DirectoryName):
+        raise NotADirectoryError("The provided path is not a directory: " + DirectoryName)
     
     Duplicate = {}
 
@@ -104,77 +109,89 @@ def FindDuplicate(DirectoryName):
 ########################################################################################################################################
 
 def DeleteDuplicate(DirectoryName, ReceiverEmail):
-    Ret = os.path.exists(DirectoryName)
-    if Ret == True:
-        Ret = os.path.isdir(DirectoryName)
-        if(Ret == False):
-            print("Unable to proceed as directory name is existing but it's not a directory.")
-            return
-    else:
-        os.mkdir(DirectoryName)
-        print("Directory for the logfile gets created successfully.")
+    if not os.path.exists(DirectoryName):
+        raise FileNotFoundError("The directory does not exist: " + DirectoryName)
+    if not os.path.isdir(DirectoryName):
+        raise NotADirectoryError("The provided path is not a directory: " + DirectoryName)
 
-    Check_Email(ReceiverEmail)
+    ReceiverEmail = Check_Email(ReceiverEmail)
+    if not ReceiverEmail:
+        raise ValueError("The receiver email address is invalid or its domain cannot receive mail.")
+    Get_Mail_Credentials()
+
     Scanning_StartTime = datetime.datetime.now().strftime("%d_%m_%Y_%H_%M_%S")
     MyDict = FindDuplicate(DirectoryName)
-    Result = list(filter((lambda x: len(x) > 1), MyDict.values()))
+    Result = [(Checksum, FileNames) for Checksum, FileNames in MyDict.items() if len(FileNames) > 1]
     Scanning_CompletionTime = datetime.datetime.now().strftime("%d_%m_%Y_%H_%M_%S")
     NameOfDirectoryScanned = DirectoryName
-    TotalNumberOfFilesScanned = len(MyDict.values())
-    TotalNumberOfDuplicateFilesFound = Result
-    ChecksumValuesOfDuplicateFiles = MyDict.keys()
-    Count = 0
+    TotalNumberOfFilesScanned = sum(len(FileNames) for FileNames in MyDict.values())
+    TotalNumberOfDuplicateFilesFound = sum(len(FileNames) - 1 for Checksum, FileNames in Result)
     TotalDeleted = 0
 
-    for values in Result:
-        for subValue in values:
-            Count = Count + 1
-            if Count > 1:
-                os.remove(subValue)
-                TotalDeleted = TotalDeleted + 1
-        Count = 0     
+    for Checksum, FileNames in Result:
+        for FileName in FileNames[1:]:
+            os.remove(FileName)
+            TotalDeleted += 1
 
     print("Total deleted files : ", TotalDeleted)   
-    CreateLogDirectory(Scanning_StartTime, Scanning_CompletionTime,  NameOfDirectoryScanned, TotalNumberOfFilesScanned, TotalNumberOfDuplicateFilesFound, ChecksumValuesOfDuplicateFiles, TotalDeleted, ReceiverEmail)
+    CreateLogDirectory(
+        Scanning_StartTime,
+        Scanning_CompletionTime,
+        NameOfDirectoryScanned,
+        TotalNumberOfFilesScanned,
+        TotalNumberOfDuplicateFilesFound,
+        Result,
+        TotalDeleted,
+        ReceiverEmail
+    )
 
 ###################################################################################################################################################################################################################
 #
 #   Function Name : CreateLogDirectory
-#   Input         : Scanning_StartTime, Scanning_CompletionTime, NameOfDirectoryScanned, TotalNumberOfFilesScanned, TotalNumberOfDuplicateFilesFound, ChecksumValuesOfDuplicateFiles, TotalDeleted, ReceiverEmail
+#   Input         : Scan details, duplicate file details, deletion count, and receiver email
 #   Description   : Function saves timestamped summary report of the duplicate file scan into a "Marvellous" folder and emails it to the receiver
 #   Date          : 19/07/2026
 #   Author        : Himani Ramesh Salunkhe
 #
 ###################################################################################################################################################################################################################
 
-def CreateLogDirectory(Scanning_StartTime, Scanning_CompletionTime, NameOfDirectoryScanned, TotalNumberOfFilesScanned, TotalNumberOfDuplicateFilesFound, ChecksumValuesOfDuplicateFiles, TotalDeleted, ReceiverEmail):
-    try:
-        current_datetime = datetime.datetime.now()
+def CreateLogDirectory(Scanning_StartTime, Scanning_CompletionTime, NameOfDirectoryScanned, TotalNumberOfFilesScanned, TotalNumberOfDuplicateFilesFound, DuplicateFileDetails, TotalDeleted, ReceiverEmail):
+    current_datetime = datetime.datetime.now()
 
-        timestamp = current_datetime.strftime("%d_%m_%Y_%H_%M_%S")
-        log_filename = f"DuplicateRemovalLog_{timestamp}.log"
+    timestamp = current_datetime.strftime("%d_%m_%Y_%H_%M_%S")
+    log_filename = f"DuplicateRemovalLog_{timestamp}.log"
 
-        if not os.path.exists("Marvellous"):
-            os.makedirs("Marvellous")
+    if not os.path.exists("Marvellous"):
+        os.makedirs("Marvellous")
 
-        destination_path = os.path.join("Marvellous", log_filename)
-        log_message = (
-            f"Starting time of directory scanning: {Scanning_StartTime}\n"
-            f"Completion time of directory scanning: {Scanning_CompletionTime}\n"
-            f"Name of the directory scanned: {NameOfDirectoryScanned}\n"
-            f"Total number of files scanned: {TotalNumberOfFilesScanned}\n"
-            f"Total number of duplicate files found: {TotalNumberOfDuplicateFilesFound}\n"
-            f"Checksum values of duplicate files: {ChecksumValuesOfDuplicateFiles}\n"
-            f"Total number of duplicate files deleted: {TotalDeleted}\n")
+    destination_path = os.path.join("Marvellous", log_filename)
+    DuplicateDetails = "\n".join(
+        f"{Checksum}: {', '.join(FileNames)}"
+        for Checksum, FileNames in DuplicateFileDetails
+    )
+    log_message = (
+        f"Starting time of directory scanning: {Scanning_StartTime}\n"
+        f"Completion time of directory scanning: {Scanning_CompletionTime}\n"
+        f"Name of the directory scanned: {NameOfDirectoryScanned}\n"
+        f"Total number of files scanned: {TotalNumberOfFilesScanned}\n"
+        f"Duplicate file copies found: {TotalNumberOfDuplicateFilesFound}\n"
+        f"Duplicate file details:\n{DuplicateDetails}\n"
+        f"Total number of duplicate files deleted: {TotalDeleted}\n"
+    )
 
-        log_file = open(destination_path, "w")
+    with open(destination_path, "w", encoding="utf-8") as log_file:
         log_file.write(log_message)
-        log_file.close()
 
-        Send_mail(destination_path, ReceiverEmail, Scanning_StartTime, Scanning_CompletionTime, NameOfDirectoryScanned, TotalNumberOfFilesScanned, TotalNumberOfDuplicateFilesFound, TotalDeleted)
-
-    except Exception as e:
-        print("Error:", e)
+    Send_mail(
+        destination_path,
+        ReceiverEmail,
+        Scanning_StartTime,
+        Scanning_CompletionTime,
+        NameOfDirectoryScanned,
+        TotalNumberOfFilesScanned,
+        TotalNumberOfDuplicateFilesFound,
+        TotalDeleted
+    )
 
 
 #####################################################################################################################################################################################################
@@ -188,6 +205,7 @@ def CreateLogDirectory(Scanning_StartTime, Scanning_CompletionTime, NameOfDirect
 #####################################################################################################################################################################################################
 
 def Send_mail(destination_path, ReceiverEmail, Scanning_StartTime, Scanning_CompletionTime, NameOfDirectoryScanned, TotalNumberOfFilesScanned, TotalNumberOfDuplicateFilesFound, TotalDeleted):
+    SenderEmail, AppPassword = Get_Mail_Credentials()
 
     body = f"""Jay Ganesh,
 
@@ -214,34 +232,26 @@ def Send_mail(destination_path, ReceiverEmail, Scanning_StartTime, Scanning_Comp
     
     timestamp = current_datetime.strftime("%d_%m_%Y_%H_%M_%S")
 
-    msg["From"] = "testingpythoncode24@gmail.com"
-    msg["To"] = ReceiverEmail #"himanisalunkhe0@gmail.com"
+    msg["From"] = SenderEmail
+    msg["To"] = ReceiverEmail
     msg["Subject"] = "Regarding duplicate file removal log" + timestamp
 
     msg.set_content(body)
 
-    file_path = destination_path
-
-    with open(file_path, "rb") as file:
-
+    with open(destination_path, "rb") as file:
         file_data = file.read()
-
-        file_name = file.name
+        file_name = os.path.basename(file.name)
 
     msg.add_attachment(
-
         file_data,
-
         maintype="application",
-
         subtype="octet-stream",
+        filename=file_name
+    )
 
-        filename=file_name)
-
-    smtp = smtplib.SMTP_SSL("smtp.gmail.com", 465)
-    smtp.login("testingpythoncode24@gmail.com", "lcjy ekqd vyxp gszc")
-    smtp.send_message(msg)
-    smtp.quit()
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+        smtp.login(SenderEmail, AppPassword)
+        smtp.send_message(msg)
     print("Email sent successfully.")
 
 ####################################################################################
@@ -257,31 +267,46 @@ def Send_mail(destination_path, ReceiverEmail, Scanning_StartTime, Scanning_Comp
 def main():
     try:
         if(len(sys.argv) == 2):
-            if((sys.argv[1]) == "--h" or (sys.argv[1]) == "--H"):
+            if sys.argv[1] in ("--h", "--H", "-h", "--help"):
                 print("Duplicate File Removal Automation")
                 print("This script scans a directory, identifies duplicate files using checksums, deletes duplicate files, creates a log file, and sends the log file through email.")
-                print("Usage:\n python DuplicateFileRemoval.py <DirectoryPath> ‹IntervalInMinutes> <ReceiverEmail> \n Example: python DuplicateFileRemoval.py Test prajakta.shindexam@gmail.com")
-                print("For better usages please check --u flag")
-            elif((sys.argv[1]) == "--u" or (sys.argv[1]) == "--u"):
+                print("Usage: python DuplicateFileRemoval.py <DirectoryPath> <IntervalInMinutes> <ReceiverEmail>")
+                print("See --u for additional usage information.")
+            elif sys.argv[1] in ("--u", "-u", "--usage"):
                 print("The script should support the following Usage option:")
-                print("python DuplicateFileRemoval.py --usage or python DuplicateFileRemoval.py -u \nExpected output: Usage: python DuplicateFileRemoval.py <AbsoluteDirectoryPath> <TimeIntervalInMinutes> <ReceiverEmailAddress>")
+                print("Usage: python DuplicateFileRemoval.py <AbsoluteDirectoryPath> <TimeIntervalInMinutes> <ReceiverEmailAddress>")
             else:
                 print("Unable to proceed as arguments are not matching")
                 print("Please use --h or --u flag for getting more details")
         elif(len(sys.argv) == 4):
-           TimeInterval = int(sys.argv[2])
-           if (TimeInterval > 0):
-                schedule.every(TimeInterval).minutes.do(DeleteDuplicate, (sys.argv[1]), (sys.argv[3]))
-                while True:
-                        schedule.run_pending()
-                        time.sleep(1)
-           else:
-                print("Please enter time interval in minutes and above 0 minutes")
+            try:
+                TimeInterval = int(sys.argv[2])
+            except ValueError:
+                print("Please enter a whole number for the time interval.")
+                return
 
-    except FileNotFoundError as fObj:
-        print("File is not present in the current Directory.")
-    except Exception as fObj:
-            print("Error occured: ", fObj)
+            if TimeInterval > 0:
+                DirectoryName = sys.argv[1]
+                if not os.path.exists(DirectoryName):
+                    raise FileNotFoundError("The directory does not exist: " + DirectoryName)
+                if not os.path.isdir(DirectoryName):
+                    raise NotADirectoryError("The provided path is not a directory: " + DirectoryName)
+
+                ReceiverEmail = Check_Email(sys.argv[3])
+                if not ReceiverEmail:
+                    raise ValueError("The receiver email address is invalid or its domain cannot receive mail.")
+                Get_Mail_Credentials()
+                schedule.every(TimeInterval).minutes.do(DeleteDuplicate, DirectoryName, ReceiverEmail)
+                while True:
+                    schedule.run_pending()
+                    time.sleep(1)
+            else:
+                print("Please enter time interval in minutes and above 0 minutes")
+        else:
+            print("Usage: python DuplicateFileRemoval.py <DirectoryPath> <IntervalInMinutes> <ReceiverEmail>")
+
+    except (FileNotFoundError, NotADirectoryError, RuntimeError, ValueError) as Error:
+        print("Unable to run duplicate removal:", Error)
 
 ####################################################################################
 #
@@ -291,3 +316,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# Env Setup Instructions:
+# setx GMAIL_SENDER_EMAIL "your-account@gmail.com" && setx GMAIL_APP_PASSWORD "your-16-character-app-password"
+# python DuplicateFileRemoval.py DirectoryPath 10 recipient@example.com

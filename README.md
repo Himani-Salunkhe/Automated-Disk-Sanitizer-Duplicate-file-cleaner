@@ -1,23 +1,25 @@
-# Automated Process Logger Scheduling System
+# Automated Disk Sanitizer and Duplicate File Cleaner
 
-Python automation script that periodically scans a directory, detects duplicate files by MD5 checksum, deletes duplicate copies, creates a timestamped log file, and sends the log by email.
+Python automation script that periodically scans a directory, detects duplicate files by SHA-256 checksum, deletes duplicate copies, creates a timestamped log file, and sends the log by email.
 
-The script keeps the first copy found for each checksum and removes the remaining copies.
+The script keeps the first file found for each checksum and removes the remaining copies.
 
 ## Features
 
 - Recursively scans a directory and its subdirectories
-- Groups identical files using MD5 checksums
+- Groups identical files using SHA-256 checksums
 - Deletes duplicate copies while keeping one original
 - Creates timestamped `.log` reports in the `Marvellous` directory
 - Sends the report as an email attachment through Gmail SMTP
+- Validates the receiver email address, including domain deliverability
+- Reads Gmail credentials from environment variables
 - Runs repeatedly at a configurable interval using `schedule`
 - Provides command-line help options
 
 ## Project Structure
 
 ```text
-Automated-Process-Logger-Scheduling-System-/
+Automated Disk Sanitizer-Duplicate file cleaner/
 |-- DuplicateFileRemoval.py
 |-- DuplicateFiles/
 |-- Marvellous/
@@ -28,15 +30,18 @@ Automated-Process-Logger-Scheduling-System-/
 
 ## Requirements
 
-- Python 3
+- Python 3.8 or newer
 - Windows PowerShell or Command Prompt
 - Internet access
-- A Gmail account configured to send the report
+- A Gmail account with a 16-character App Password
+- Two environment variables:
+  - `GMAIL_SENDER_EMAIL`
+  - `GMAIL_APP_PASSWORD`
 
 Install the project dependencies:
 
 ```powershell
-cd "e:\Github_Repos\Automated-Process-Logger-Scheduling-System-"
+cd "e:\Github_Repos\Automated Disk Sanitizer-Duplicate file cleaner"
 python -m pip install -r requirements.txt
 ```
 
@@ -51,14 +56,14 @@ python DuplicateFileRemoval.py "<AbsoluteDirectoryPath>" <IntervalInMinutes> "<R
 Example:
 
 ```powershell
-python DuplicateFileRemoval.py "e:\Github_Repos\Automated-Process-Logger-Scheduling-System-\DuplicateFiles" 10 "receiver@example.com"
+python DuplicateFileRemoval.py "e:\Github_Repos\Automated Disk Sanitizer-Duplicate file cleaner\DuplicateFiles" 10 "receiver@example.com"
 ```
 
 The script:
 
 1. Checks that the provided path is a directory.
 2. Waits for the configured interval before running its first scheduled scan.
-3. Compares files using MD5 checksums.
+3. Compares files using SHA-256 checksums.
 4. Removes duplicate copies.
 5. Writes a report to `Marvellous\DuplicateRemovalLog_<timestamp>.log`.
 6. Emails the report as an attachment.
@@ -98,9 +103,10 @@ A report includes:
 
 - Directory scan start and completion times
 - Scanned directory path
-- Number of unique file groups scanned
+- Total number of files scanned
+- Duplicate file copies found
 - Duplicate file paths
-- MD5 checksum values
+- SHA-256 checksum values
 - Number of duplicate files deleted
 
 ## Safety Notice
@@ -111,13 +117,20 @@ Test it with a copy of a directory before running it on important data. The scri
 
 ## Email Configuration
 
-The script currently uses Gmail SMTP on port `465` and contains the sender credentials in `DuplicateFileRemoval.py`.
+The script uses Gmail SMTP over SSL on port `465`. Set both environment variables before running it:
 
-For a real deployment:
+```powershell
+set GMAIL_SENDER_EMAIL="your-account@gmail.com"
+set GMAIL_APP_PASSWORD="your-16-character-app-password"
+python DuplicateFileRemoval.py "C:\Path\To\Folder" 10 "receiver@example.com"
+```
 
-1. Remove hardcoded credentials from the source code.
-2. Create and use a Gmail App Password.
-3. Store the sender address and App Password in environment variables or a secure configuration file.
-4. Update `Send_mail()` and `smtp.login()` to read those credentials securely.
+`set` applies the variables to the current Command Prompt session. In PowerShell, use:
 
-Never commit real passwords or App Passwords to a Git repository.
+```powershell
+$env:GMAIL_SENDER_EMAIL = "your-account@gmail.com"
+$env:GMAIL_APP_PASSWORD = "your-16-character-app-password"
+python DuplicateFileRemoval.py "C:\Path\To\Folder" 10 "receiver@example.com"
+```
+
+The script validates the receiver email and requires the Gmail sender credentials before scanning or scheduling begins. Never commit real passwords or App Passwords to a Git repository.
