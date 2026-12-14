@@ -333,5 +333,5 @@ if __name__ == "__main__":
 
 
 # Env Setup Instructions:
-# setx GMAIL_SENDER_EMAIL "your-account@gmail.com" && setx GMAIL_APP_PASSWORD "your-16-character-app-password"
+# set GMAIL_SENDER_EMAIL "your-account@gmail.com" && set GMAIL_APP_PASSWORD "your-16-character-app-password"
 # python DuplicateFileRemoval.py DirectoryPath 10 recipient@example.com
